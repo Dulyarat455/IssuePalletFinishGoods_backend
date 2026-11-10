@@ -14,8 +14,8 @@ dotenv.config();
 
 const allowedOrigins = [
    // 'http://localhost:4200',
-   'http://10.121.51.233:4200', // 👈 ใส่ IP เครื่อง Server notebook
-  //'http://10.121.1.85'// เครื่อง server จริง
+   'http://10.121.51.46:4200', // 👈 ใส่ IP เครื่อง Server notebook
+ // 'http://10.121.1.85'// เครื่อง server จริง
 
 ];
 
@@ -149,7 +149,7 @@ app.post('/api/issue/savePallet',(req, res) => issueController.savePallet(req,re
 app.get('/api/issue/listPallet',(req, res) => issueController.listPallet(req,res));
 app.post('/api/issue/listPalletById',(req, res) => issueController.listPalletById(req,res));
 
-app.post('/api/issue/deleteHeaderBoxInPallet',(req, res) => issueController.deleteHeaderBoxInPallet(req,res));
+app.post('/api/issue/deleteHeaderBoxInPallet',(req, res) => issueController.deleteHeaderBoxInPallet(req,res));  
 app.post('/api/issue/addHeaderInPallet',(req, res) => issueController.addHeaderInPallet(req,res));
 app.post('/api/issue/addBoxInpallet',(req, res) => issueController.addBoxInpallet(req,res));
 app.post('/api/issue/mapFractionTac',(req, res) => issueController.mapFractionTac(req,res));
@@ -181,8 +181,6 @@ app.get('/api/transactionAll/list',(req,res) => transactionAllController.list(re
 // server.listen(3011,() => {
 //    console.log('API + WebSocket listening on port 3011');
 //  });
-
-
 
 
 server.listen(3001,'0.0.0.0', () => {

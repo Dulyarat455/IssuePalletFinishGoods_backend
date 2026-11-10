@@ -478,7 +478,6 @@ module.exports = {
       if (
         userId == null ||
         groupId == null ||
-        !controlLot ||
         totalBox == null ||
         headerTempId == null ||
         normalQty == null ||
@@ -502,7 +501,7 @@ module.exports = {
           itemNo: itemNo,
           itemName: itemName,
           groupId: parseInt(groupId),
-          controlLot: controlLot,
+          controlLot: String(controlLot || "").trim(),
           normalQty: parseInt(normalQty),
           totalBox: parseInt(totalBox),
           moveMentThreeMonth: moveMentThreeMonth,
@@ -5046,23 +5045,26 @@ module.exports = {
                   </div>
   
   
-                 <div class="item-name-line">
+                <div
+                  class="item-name-line"
+                  data-has-special-code="${
+                    pageData.specialCode
+                      ? "true"
+                      : "false"
+                  }"
+                >
 
-                    <span class="item-name-text">
-                      ${escapeHtml(pageData.itemName)}
-                    </span>
-
-                    ${
+                  <span class="item-name-content">
+                    ${escapeHtml(pageData.itemName)}${
                       pageData.specialCode
-                        ? `
-                          <span class="special-code-text">
-                            ${escapeHtml(pageData.specialCode)}
-                          </span>
-                        `
+                        ? `&nbsp;&nbsp;&nbsp;${escapeHtml(
+                            pageData.specialCode
+                          )}`
                         : ""
                     }
+                  </span>
 
-                  </div>
+                </div>
   
                 </div>
   
@@ -5625,12 +5627,6 @@ module.exports = {
   
             .item-name-line {
               width: 100%;
-              min-width: 0;
-
-              display: flex;
-              align-items: baseline;
-
-              gap: 18px;
 
               color: #111;
 
@@ -5640,19 +5636,11 @@ module.exports = {
 
               white-space: nowrap;
 
-              overflow: hidden;
+              overflow: visible;
             }
 
-            .item-name-text {
-              flex: 0 1 auto;
-
-              min-width: 0;
-
-              white-space: nowrap;
-            }
-
-            .special-code-text {
-              flex: 0 0 auto;
+            .item-name-content {
+              display: inline-block;
 
               white-space: nowrap;
             }
@@ -6151,10 +6139,14 @@ module.exports = {
             }
   
   
-            .lot-cell {
+            .main-table td.lot-cell {
               text-align: left;
-              font-size: 19px;
+
+              font-size: 22px;
+
               font-weight: 900;
+
+              line-height: 1.15;
             }
   
   
@@ -6418,16 +6410,63 @@ module.exports = {
         rows.forEach((row) => {
           const el = row;
       
-          let fontSize = 41;
+          const content =
+            el.querySelector(
+              ".item-name-content"
+            );
       
+          const sheet =
+            el.closest(".sheet");
+      
+          if (!content || !sheet) {
+            return;
+          }
+      
+          const defaultFontSize = 41;
           const minFontSize = 22;
       
+          // ทุก Header เริ่มด้วย 41px
           el.style.fontSize =
-            `${fontSize}px`;
+            `${defaultFontSize}px`;
+      
+          const hasSpecialCode =
+            el.dataset.hasSpecialCode ===
+            "true";
+      
+          // ไม่มี Special Code
+          // ห้ามย่อ font
+          if (!hasSpecialCode) {
+            return;
+          }
+      
+          // มี Special Code เท่านั้น
+          // ถึงจะตรวจว่าข้อความเลยกรอบจริงหรือไม่
+          const sheetRect =
+            sheet.getBoundingClientRect();
+      
+          const rightLimit =
+            sheetRect.right;
+      
+          let contentRect =
+            content.getBoundingClientRect();
+      
+          // ยังไม่เลยกรอบจริง
+          // ใช้ 41px เหมือนเดิม
+          if (
+            contentRect.right <=
+            rightLimit
+          ) {
+            return;
+          }
+      
+          // เลยกรอบจริงแล้ว
+          // ค่อยลด font
+          let fontSize =
+            defaultFontSize;
       
           while (
-            el.scrollWidth >
-              el.clientWidth &&
+            contentRect.right >
+              rightLimit &&
             fontSize >
               minFontSize
           ) {
@@ -6435,6 +6474,9 @@ module.exports = {
       
             el.style.fontSize =
               `${fontSize}px`;
+      
+            contentRect =
+              content.getBoundingClientRect();
           }
         });
       });
@@ -10755,6 +10797,11 @@ module.exports = {
           moveMentThreeMonth: header.moveMentThreeMonth,
 
           userId: Number(header.userId),
+
+          specialCode:
+          String(
+            header.specialCode || ""
+          ).trim(),
 
           timeStmp: header.timeStmp,
 
