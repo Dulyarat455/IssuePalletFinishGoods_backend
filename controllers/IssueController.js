@@ -10941,47 +10941,81 @@ module.exports = {
       // =====================================================
       // REQUEST
       // =====================================================
-
-      const { palletId, headerId } = req.body || {};
-
+  
+      const {
+        palletId,
+        headerId,
+        userId,
+      } = req.body || {};
+  
       // =====================================================
       // CONFIG
       // =====================================================
-
+  
       const CHUNK_SIZE = 500;
-
+  
       // =====================================================
       // CONVERT
       // =====================================================
-
+  
       const palletIdInt = Number(palletId);
-
+  
       const headerIdInt = Number(headerId);
-
+  
+      const requestUserId =
+        userId == null
+          ? null
+          : Number(userId);
+  
       // =====================================================
       // VALIDATE PALLET ID
       // =====================================================
-
-      if (!Number.isInteger(palletIdInt) || palletIdInt <= 0) {
+  
+      if (
+        !Number.isInteger(palletIdInt) ||
+        palletIdInt <= 0
+      ) {
         return res.status(400).send({
           message: "invalid_palletId",
         });
       }
-
+  
       // =====================================================
       // VALIDATE HEADER ID
       // =====================================================
-
-      if (!Number.isInteger(headerIdInt) || headerIdInt <= 0) {
+  
+      if (
+        !Number.isInteger(headerIdInt) ||
+        headerIdInt <= 0
+      ) {
         return res.status(400).send({
           message: "invalid_headerId",
         });
       }
-
+  
+      // =====================================================
+      // VALIDATE USER ID
+      // userId optional
+      //
+      // ถ้าไม่ส่งมา จะใช้ userId ของ Pallet
+      // =====================================================
+  
+      if (
+        requestUserId != null &&
+        (
+          !Number.isInteger(requestUserId) ||
+          requestUserId <= 0
+        )
+      ) {
+        return res.status(400).send({
+          message: "invalid_userId",
+        });
+      }
+  
       // =====================================================
       // TRANSACTION
       // =====================================================
-
+  
       const result = await prisma.$transaction(
         async (tx) => {
           // #################################################
@@ -10989,307 +11023,1015 @@ module.exports = {
           // 1. CHECK PALLET
           //
           // #################################################
-
-          const pallet = await tx.pallet.findUnique({
+  
+          const pallet = await tx.pallet.findFirst({
             where: {
               id: palletIdInt,
+  
+              status: "use",
             },
-
+  
             select: {
               id: true,
-
+  
               palletNoId: true,
+  
+              userId: true,
+  
+              closedState: true,
+  
+              status: true,
+  
+              mapAreaRackId: true,
             },
           });
-
+  
           if (!pallet) {
-            throw new Error("pallet_not_found");
+            throw new Error(
+              "pallet_not_found"
+            );
           }
-
+  
+          // =================================================
+          // PALLET ต้องยังไม่ Closed
+          // =================================================
+  
+          if (
+            String(
+              pallet.closedState || ""
+            )
+              .trim()
+              .toLowerCase() === "closed"
+          ) {
+            throw new Error(
+              "pallet_already_closed"
+            );
+          }
+  
           // #################################################
           //
-          // 2. CHECK HEADER
+          // 2. CHECK USER
           //
-          // Header ต้องอยู่ใน Pallet นี้จริง
+          // ถ้า Request ส่ง userId มา
+          // ใช้คนนั้นเป็นผู้ทำรายการ
+          //
+          // ถ้าไม่ส่ง
+          // ใช้ User เดิมของ Pallet
           //
           // #################################################
-
-          const header = await tx.headerIssue.findFirst({
-            where: {
-              id: headerIdInt,
-
-              palletId: palletIdInt,
-            },
-
-            select: {
-              id: true,
-
-              palletId: true,
-
-              labelNo: true,
-
-              itemNo: true,
-
-              itemName: true,
-            },
-          });
-
+  
+          const actionUserId =
+            requestUserId != null
+              ? requestUserId
+              : Number(
+                  pallet.userId
+                );
+  
+          const user =
+            await tx.user.findFirst({
+              where: {
+                id: actionUserId,
+  
+                status: "use",
+              },
+  
+              select: {
+                id: true,
+  
+                empNo: true,
+  
+                name: true,
+              },
+            });
+  
+          if (!user) {
+            throw new Error(
+              "user_not_found"
+            );
+          }
+  
+          // #################################################
+          //
+          // 3. CHECK HEADER
+          //
+          // Header ต้อง:
+          //
+          // - อยู่ใน Pallet นี้
+          // - status = use
+          // - ยังไม่ closed
+          //
+          // #################################################
+  
+          const header =
+            await tx.headerIssue.findFirst({
+              where: {
+                id: headerIdInt,
+  
+                palletId: palletIdInt,
+  
+                status: "use",
+  
+                OR: [
+                  {
+                    closedState: null,
+                  },
+  
+                  {
+                    closedState: {
+                      not: "closed",
+                    },
+                  },
+                ],
+              },
+  
+              select: {
+                id: true,
+  
+                palletId: true,
+  
+                labelNo: true,
+  
+                itemNo: true,
+  
+                itemName: true,
+  
+                specialCode: true,
+  
+                normalQty: true,
+  
+                fractionQty: true,
+  
+                controlLot: true,
+  
+                groupId: true,
+  
+                userId: true,
+  
+                closedState: true,
+  
+                status: true,
+              },
+            });
+  
           if (!header) {
-            throw new Error("header_not_found_in_pallet");
+            throw new Error(
+              "header_not_found_in_pallet"
+            );
           }
-
+  
           // #################################################
           //
-          // 3. GET MAP HEADER ISSUE FRACTION
+          // 4. GET ALL ACTIVE BOX
           //
-          // เก็บ Box ID ไว้ก่อน
-          //
-          // อ่านทีละ 500
+          // เก็บข้อมูล Box ก่อนเปลี่ยนสถานะ
           //
           // #################################################
-
-          const fractionBoxIds = [];
-
-          let lastMapId = 0;
-
-          while (true) {
-            const mapChunk = await tx.mapHeaderIssueFraction.findMany({
-              where: {
-                headerId: headerIdInt,
-
-                id: {
-                  gt: lastMapId,
-                },
-              },
-
-              orderBy: {
-                id: "asc",
-              },
-
-              take: CHUNK_SIZE,
-
-              select: {
-                id: true,
-
-                boxId: true,
-              },
-            });
-
-            if (mapChunk.length === 0) {
-              break;
-            }
-
-            for (const map of mapChunk) {
-              fractionBoxIds.push(Number(map.boxId));
-            }
-
-            lastMapId = Number(mapChunk[mapChunk.length - 1].id);
-          }
-
-          // =================================================
-          // REMOVE DUPLICATE BOX ID
-          // =================================================
-
-          const uniqueFractionBoxIds = [...new Set(fractionBoxIds)];
-
-          // #################################################
-          //
-          // 4. DELETE MAP HEADER ISSUE FRACTION
-          //
-          // ต้องลบก่อน Box
-          //
-          // #################################################
-
-          const deletedFractionMaps =
-            await tx.mapHeaderIssueFraction.deleteMany({
-              where: {
-                headerId: headerIdInt,
-              },
-            });
-
-          // #################################################
-          //
-          // 5. GET ALL BOX IDS OF HEADER
-          //
-          // เก็บไว้สำหรับ Summary
-          //
-          // #################################################
-
-          const allBoxIds = [];
-
+  
+          const boxRows = [];
+  
           let lastBoxId = 0;
-
+  
           while (true) {
-            const boxChunk = await tx.box.findMany({
-              where: {
-                headerId: headerIdInt,
-
-                id: {
-                  gt: lastBoxId,
+            const boxChunk =
+              await tx.box.findMany({
+                where: {
+                  headerId:
+                    headerIdInt,
+  
+                  status: "use",
+  
+                  id: {
+                    gt: lastBoxId,
+                  },
                 },
-              },
-
-              orderBy: {
-                id: "asc",
-              },
-
-              take: CHUNK_SIZE,
-
-              select: {
-                id: true,
-              },
-            });
-
-            if (boxChunk.length === 0) {
+  
+                orderBy: {
+                  id: "asc",
+                },
+  
+                take: CHUNK_SIZE,
+  
+                select: {
+                  id: true,
+  
+                  headerId: true,
+  
+                  itemNo: true,
+  
+                  itemName: true,
+  
+                  wosNo: true,
+  
+                  dwg: true,
+  
+                  dieNo: true,
+  
+                  lotNo: true,
+  
+                  qty: true,
+                },
+              });
+  
+            if (
+              boxChunk.length === 0
+            ) {
               break;
             }
-
-            for (const box of boxChunk) {
-              allBoxIds.push(Number(box.id));
+  
+            for (
+              const box of boxChunk
+            ) {
+              boxRows.push({
+                boxId: Number(
+                  box.id
+                ),
+  
+                headerId: Number(
+                  box.headerId
+                ),
+  
+                itemNo: String(
+                  box.itemNo || ""
+                ),
+  
+                itemName: String(
+                  box.itemName || ""
+                ),
+  
+                wosNo: String(
+                  box.wosNo || ""
+                ),
+  
+                dwg: String(
+                  box.dwg || ""
+                ),
+  
+                dieNo: String(
+                  box.dieNo || ""
+                ),
+  
+                lotNo: String(
+                  box.lotNo || ""
+                ),
+  
+                qty: Number(
+                  box.qty || 0
+                ),
+              });
             }
-
-            lastBoxId = Number(boxChunk[boxChunk.length - 1].id);
+  
+            lastBoxId = Number(
+              boxChunk[
+                boxChunk.length - 1
+              ].id
+            );
           }
-
+  
           // #################################################
           //
-          // 6. DELETE BOX
-          //
-          // ลบ Box ทุกตัวที่อยู่ภายใต้ Header นี้
-          //
-          // ทั้ง NORMAL และ FRACTION
+          // 5. GET ACTIVE FRACTION MAP
           //
           // #################################################
-
-          const deletedBoxes = await tx.box.deleteMany({
-            where: {
-              headerId: headerIdInt,
-            },
-          });
-
+  
+          const fractionBoxIds = [];
+  
+          let lastMapId = 0;
+  
+          while (true) {
+            const mapChunk =
+              await tx.mapHeaderIssueFraction.findMany({
+                where: {
+                  headerId:
+                    headerIdInt,
+  
+                  status: "use",
+  
+                  id: {
+                    gt: lastMapId,
+                  },
+                },
+  
+                orderBy: {
+                  id: "asc",
+                },
+  
+                take: CHUNK_SIZE,
+  
+                select: {
+                  id: true,
+  
+                  boxId: true,
+                },
+              });
+  
+            if (
+              mapChunk.length === 0
+            ) {
+              break;
+            }
+  
+            for (
+              const map of mapChunk
+            ) {
+              fractionBoxIds.push(
+                Number(
+                  map.boxId
+                )
+              );
+            }
+  
+            lastMapId = Number(
+              mapChunk[
+                mapChunk.length - 1
+              ].id
+            );
+          }
+  
+          const uniqueFractionBoxIds = [
+            ...new Set(
+              fractionBoxIds
+            ),
+          ];
+  
           // #################################################
           //
-          // 7. DELETE HEADER ISSUE
+          // 6. CREATE CLOSED NO
+          //
+          // Pattern เดียวกับ closedPallet
+          //
+          // YY + MONTH CODE + DD + RUNNING 3 DIGIT
           //
           // #################################################
-
-          const deletedHeader = await tx.headerIssue.delete({
-            where: {
-              id: headerIdInt,
-            },
-          });
-
+  
+          const now = new Date();
+  
+          const thailandNow =
+            new Date(
+              now.getTime() +
+                7 *
+                  60 *
+                  60 *
+                  1000
+            );
+  
+          const year =
+            thailandNow.getUTCFullYear();
+  
+          const month =
+            thailandNow.getUTCMonth() +
+            1;
+  
+          const day =
+            thailandNow.getUTCDate();
+  
+          const yearCode =
+            String(year).slice(-2);
+  
+          let monthCode =
+            String(month);
+  
+          if (month === 10) {
+            monthCode = "X";
+          } else if (
+            month === 11
+          ) {
+            monthCode = "Y";
+          } else if (
+            month === 12
+          ) {
+            monthCode = "Z";
+          }
+  
+          const dayCode =
+            String(day).padStart(
+              2,
+              "0"
+            );
+  
+          // =================================================
+          // THAILAND DAY RANGE
+          // =================================================
+  
+          const startOfThailandDay =
+            new Date(
+              Date.UTC(
+                year,
+                month - 1,
+                day,
+                0,
+                0,
+                0,
+                0
+              ) -
+                7 *
+                  60 *
+                  60 *
+                  1000
+            );
+  
+          const endOfThailandDay =
+            new Date(
+              startOfThailandDay.getTime() +
+                24 *
+                  60 *
+                  60 *
+                  1000
+            );
+  
+          // =================================================
+          // COUNT CLOSED TODAY
+          // =================================================
+  
+          const closedCountToday =
+            await tx.headerClosed.count({
+              where: {
+                timeStmp: {
+                  gte:
+                    startOfThailandDay,
+  
+                  lt:
+                    endOfThailandDay,
+                },
+              },
+            });
+  
+          const runningNo =
+            closedCountToday + 1;
+  
+          const runningCode =
+            String(
+              runningNo
+            ).padStart(
+              3,
+              "0"
+            );
+  
+          const closedNo =
+            `${yearCode}${monthCode}${dayCode}${runningCode}`;
+  
           // #################################################
           //
-          // 8. RESULT
+          // 7. CREATE HEADER CLOSED
+          //
+          // 1 การ Remove Header
+          // = 1 HeaderClosed
           //
           // #################################################
-
+  
+          const headerClosed =
+            await tx.headerClosed.create({
+              data: {
+                closedNo:
+                  closedNo,
+  
+                status:
+                  "use",
+              },
+  
+              select: {
+                id: true,
+  
+                closedNo: true,
+  
+                timeStmp: true,
+              },
+            });
+  
+          const headerClosedId =
+            Number(
+              headerClosed.id
+            );
+  
+          // #################################################
+          //
+          // 8. CREATE HEADER BOX CLOSED
+          //
+          // เก็บ History ของ Box ทุกตัวก่อนปิด
+          //
+          // #################################################
+  
+          let createdHeaderBoxClosedCount =
+            0;
+  
+          for (
+            let i = 0;
+            i < boxRows.length;
+            i += CHUNK_SIZE
+          ) {
+            const boxChunk =
+              boxRows.slice(
+                i,
+                i + CHUNK_SIZE
+              );
+  
+            if (
+              boxChunk.length === 0
+            ) {
+              continue;
+            }
+  
+            const data =
+              boxChunk.map(
+                (box) => ({
+                  headerClosedId:
+                    headerClosedId,
+  
+                  boxId:
+                    Number(
+                      box.boxId
+                    ),
+  
+                  headId:
+                    headerIdInt,
+  
+                  palletId:
+                    palletIdInt,
+  
+                  userId:
+                    actionUserId,
+  
+                  status:
+                    "use",
+                })
+              );
+  
+            const createResult =
+              await tx.headerBoxClosed.createMany({
+                data: data,
+              });
+  
+            createdHeaderBoxClosedCount +=
+              Number(
+                createResult.count ||
+                  0
+              );
+          }
+  
+          // #################################################
+          //
+          // 9. CLOSE FRACTION MAP
+          //
+          // Soft Delete
+          //
+          // #################################################
+  
+          const closedFractionMaps =
+            await tx.mapHeaderIssueFraction.updateMany({
+              where: {
+                headerId:
+                  headerIdInt,
+  
+                status:
+                  "use",
+              },
+  
+              data: {
+                status:
+                  "delete",
+              },
+            });
+  
+          // #################################################
+          //
+          // 10. CLOSE BOX
+          //
+          // Box ไม่มี closedState
+          // ดังนั้นใช้ status = delete
+          //
+          // #################################################
+  
+          const closedBoxes =
+            await tx.box.updateMany({
+              where: {
+                headerId:
+                  headerIdInt,
+  
+                status:
+                  "use",
+              },
+  
+              data: {
+                status:
+                  "delete",
+              },
+            });
+  
+          // #################################################
+          //
+          // 11. CLOSE HEADER
+          //
+          // เก็บ Record ไว้
+          //
+          // แต่เอาออกจาก Current Stock
+          //
+          // #################################################
+  
+          const closedHeader =
+            await tx.headerIssue.updateMany({
+              where: {
+                id:
+                  headerIdInt,
+  
+                palletId:
+                  palletIdInt,
+  
+                status:
+                  "use",
+              },
+  
+              data: {
+                closedState:
+                  "closed",
+  
+                status:
+                  "delete",
+              },
+            });
+  
+          if (
+            Number(
+              closedHeader.count ||
+                0
+            ) !== 1
+          ) {
+            throw new Error(
+              "close_header_failed"
+            );
+          }
+  
+          // #################################################
+          //
+          // 12. CHECK REMAINING HEADER
+          //
+          // Pallet ยังไม่ถูก Close
+          //
+          // แค่คืนจำนวน Header ที่เหลือ
+          //
+          // #################################################
+  
+          const remainingHeaderCount =
+            await tx.headerIssue.count({
+              where: {
+                palletId:
+                  palletIdInt,
+  
+                status:
+                  "use",
+  
+                OR: [
+                  {
+                    closedState:
+                      null,
+                  },
+  
+                  {
+                    closedState: {
+                      not:
+                        "closed",
+                    },
+                  },
+                ],
+              },
+            });
+  
+          // #################################################
+          //
+          // 13. SUMMARY
+          //
+          // #################################################
+  
+          const totalQty =
+            boxRows.reduce(
+              (
+                sum,
+                box
+              ) =>
+                sum +
+                Number(
+                  box.qty ||
+                    0
+                ),
+              0
+            );
+  
           return {
-            palletId: palletIdInt,
-
-            palletNoId: pallet.palletNoId,
-
-            headerId: headerIdInt,
-
-            labelNo: header.labelNo,
-
-            itemNo: header.itemNo,
-
-            itemName: header.itemName,
-
             // ===============================================
-            // BOX INFO
+            // PALLET
             // ===============================================
-
-            boxIds: allBoxIds,
-
-            fractionBoxIds: uniqueFractionBoxIds,
-
+  
+            palletId:
+              palletIdInt,
+  
+            palletNoId:
+              String(
+                pallet.palletNoId ||
+                  ""
+              ),
+  
+            mapAreaRackId:
+              Number(
+                pallet.mapAreaRackId
+              ),
+  
             // ===============================================
-            // DELETE COUNT
+            // HEADER
             // ===============================================
-
-            deletedFractionMapCount: Number(deletedFractionMaps.count || 0),
-
-            deletedBoxCount: Number(deletedBoxes.count || 0),
-
-            deletedHeaderCount: deletedHeader ? 1 : 0,
+  
+            headerId:
+              headerIdInt,
+  
+            labelNo:
+              String(
+                header.labelNo ||
+                  ""
+              ),
+  
+            itemNo:
+              String(
+                header.itemNo ||
+                  ""
+              ),
+  
+            itemName:
+              String(
+                header.itemName ||
+                  ""
+              ),
+  
+            specialCode:
+              String(
+                header.specialCode ||
+                  ""
+              ),
+  
+            controlLot:
+              String(
+                header.controlLot ||
+                  ""
+              ),
+  
+            normalQty:
+              Number(
+                header.normalQty ||
+                  0
+              ),
+  
+            fractionQty:
+              Number(
+                header.fractionQty ||
+                  0
+              ),
+  
+            // ===============================================
+            // CLOSED
+            // ===============================================
+  
+            headerClosedId:
+              headerClosedId,
+  
+            closedNo:
+              headerClosed.closedNo,
+  
+            // ===============================================
+            // BOX
+            // ===============================================
+  
+            boxIds:
+              boxRows.map(
+                (box) =>
+                  Number(
+                    box.boxId
+                  )
+              ),
+  
+            fractionBoxIds:
+              uniqueFractionBoxIds,
+  
+            totalBox:
+              boxRows.length,
+  
+            totalQty:
+              totalQty,
+  
+            // ===============================================
+            // RESULT
+            // ===============================================
+  
+            createdHeaderBoxClosedCount:
+              createdHeaderBoxClosedCount,
+  
+            closedFractionMapCount:
+              Number(
+                closedFractionMaps.count ||
+                  0
+              ),
+  
+            closedBoxCount:
+              Number(
+                closedBoxes.count ||
+                  0
+              ),
+  
+            closedHeaderCount:
+              Number(
+                closedHeader.count ||
+                  0
+              ),
+  
+            remainingHeaderCount:
+              Number(
+                remainingHeaderCount ||
+                  0
+              ),
+  
+            // ===============================================
+            // USER
+            // ===============================================
+  
+            userId:
+              Number(
+                user.id
+              ),
+  
+            empNo:
+              String(
+                user.empNo ||
+                  ""
+              ),
+  
+            name:
+              String(
+                user.name ||
+                  ""
+              ),
           };
         },
-
+  
         // ===================================================
-        // TRANSACTION OPTION
+        // TRANSACTION OPTIONS
         // ===================================================
-
+  
         {
-          isolationLevel: "Serializable",
-
-          maxWait: 10000,
-
-          timeout: 120000,
+          isolationLevel:
+            "Serializable",
+  
+          maxWait:
+            10000,
+  
+          timeout:
+            120000,
         }
       );
-
-      // ✅ ส่งสัญญาณไปให้ทุก client รู้ว่ามีการเปลี่ยนแปลง
+  
+      // =====================================================
+      // SOCKET
+      // =====================================================
+  
       if (global.io) {
-        global.io.emit("palletLabel:changed", {
-          type: "palletLabelChange",
-          ...result,
-        });
+        global.io.emit(
+          "palletLabel:changed",
+          {
+            type:
+              "palletLabelChange",
+  
+            action:
+              "deleteHeaderBoxInPallet",
+  
+            ...result,
+          }
+        );
       }
-
+  
       // =====================================================
       // SUCCESS
       // =====================================================
-
+  
       return res.send({
-        message: "delete_header_box_in_pallet_success",
-
-        data: result,
+        message:
+          "delete_header_box_in_pallet_success",
+  
+        data:
+          result,
       });
     } catch (e) {
-      console.error("DELETE HEADER BOX IN PALLET ERROR:", e);
-
+      console.error(
+        "DELETE HEADER BOX IN PALLET ERROR:",
+        e
+      );
+  
       // =====================================================
       // PALLET NOT FOUND
       // =====================================================
-
-      if (e.message === "pallet_not_found") {
-        return res.status(404).send({
-          message: "pallet_not_found",
-        });
+  
+      if (
+        e.message ===
+        "pallet_not_found"
+      ) {
+        return res
+          .status(404)
+          .send({
+            message:
+              "pallet_not_found",
+          });
       }
-
+  
       // =====================================================
-      // HEADER NOT FOUND IN PALLET
+      // PALLET ALREADY CLOSED
       // =====================================================
-
-      if (e.message === "header_not_found_in_pallet") {
-        return res.status(404).send({
-          message: "header_not_found_in_pallet",
-        });
+  
+      if (
+        e.message ===
+        "pallet_already_closed"
+      ) {
+        return res
+          .status(409)
+          .send({
+            message:
+              "pallet_already_closed",
+          });
       }
-
+  
       // =====================================================
-      // FOREIGN KEY ERROR
+      // USER NOT FOUND
       // =====================================================
-
-      if (e.code === "P2003") {
-        return res.status(409).send({
-          message: "header_or_box_is_still_in_use",
-
-          error: e.message,
-        });
+  
+      if (
+        e.message ===
+        "user_not_found"
+      ) {
+        return res
+          .status(404)
+          .send({
+            message:
+              "user_not_found",
+          });
       }
-
+  
+      // =====================================================
+      // HEADER NOT FOUND
+      // =====================================================
+  
+      if (
+        e.message ===
+        "header_not_found_in_pallet"
+      ) {
+        return res
+          .status(404)
+          .send({
+            message:
+              "header_not_found_in_pallet",
+          });
+      }
+  
+      // =====================================================
+      // CLOSE HEADER FAILED
+      // =====================================================
+  
+      if (
+        e.message ===
+        "close_header_failed"
+      ) {
+        return res
+          .status(409)
+          .send({
+            message:
+              "close_header_failed",
+          });
+      }
+  
+      // =====================================================
+      // FOREIGN KEY
+      // ปกติ function ใหม่นี้ไม่ควรเกิด P2003
+      // เพราะไม่มี Hard Delete Actual Data
+      // =====================================================
+  
+      if (
+        e.code === "P2003"
+      ) {
+        return res
+          .status(409)
+          .send({
+            message:
+              "foreign_key_constraint_failed",
+  
+            error:
+              e.message,
+          });
+      }
+  
       // =====================================================
       // OTHER ERROR
       // =====================================================
-
-      return res.status(500).send({
-        error: e.message,
-      });
+  
+      return res
+        .status(500)
+        .send({
+          message:
+            "delete_header_box_in_pallet_error",
+  
+          error:
+            e.message,
+        });
     }
   },
 
