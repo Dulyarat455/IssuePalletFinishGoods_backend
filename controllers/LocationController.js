@@ -873,6 +873,8 @@ module.exports = {
 
                 userId: true,
 
+                specialCode: true,
+
                 timeStmp: true,
               },
 
@@ -1191,6 +1193,8 @@ module.exports = {
                 itemNo: String(header.itemNo || ""),
 
                 itemName: String(header.itemName || ""),
+
+                specialCode: String(header.specialCode || ""),
 
                 dieNo: String(firstBox?.dieNo || ""),
 

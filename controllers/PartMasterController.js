@@ -658,10 +658,68 @@ module.exports = {
   editMapSpecialCodePartModel: async (req, res) => {
     try {
       const { mapSpecialCodeModelId, specialCodeName } = req.body;
+
+      if (!specialCodeName || mapSpecialCodeModelId == null) {
+        return res.status(400).send({ message: "missing_required_fields" });
+      }
+
+      const existing = await prisma.mapSpecialCodeModel.findFirst({
+        where: { id: parseInt(mapSpecialCodeModelId), status: 'use' }
+      });
+  
+      if (!existing) {
+        return res.status(404).send({ message: 'mapSpecialCodeModel_not_found' });
+      }
+
+      
+      await prisma.mapSpecialCodeModel.update({
+        where: { id: parseInt(mapSpecialCodeModelId) },
+        data: { specialCodeName: specialCodeName }
+      });
+
+      return res.send({
+        message: 'edit_mapSpecialCodeModel_success'
+      });  
+
+
     } catch (e) {
       return res.status(500).send({
         error: e.message,
       });
     }
   },
+
+  deleteMapSpecialCodePartModel: async (req, res) => {
+    try{
+
+      const { mapSpecialCodeModelId } = req.body;
+
+      if (mapSpecialCodeModelId == null) {
+        return res.status(400).send({ message: 'missing_required_fields' });
+      }
+  
+      const existing = await prisma.mapSpecialCodeModel.findFirst({
+        where: { id: parseInt(mapSpecialCodeModelId), status: 'use' }
+      });
+  
+      if (!existing) {
+        return res.status(404).send({ message: 'mapSpecialCodeModel_not_found' });
+      }
+  
+      await prisma.mapSpecialCodeModel.update({
+        where: { id: parseInt(mapSpecialCodeModelId) },
+        data: { status: 'delete' }
+      });
+  
+      return res.send({
+        message: 'delete_mapSpecialCodeModel_success'
+      });  
+
+    }catch(e){
+      return res.status(500).send({
+        error: e.message,
+      });
+    }
+  }
+
 };
